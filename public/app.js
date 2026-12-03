@@ -13,8 +13,9 @@ const trades = workCategories.flatMap(category => category.jobs);
 const stages = ['Applied','Under review','Shortlisted','Interview','Offer','Accepted','Joined','Completed'];
 async function api(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers }, body: options.body ? JSON.stringify(options.body) : undefined });
-  const data = await response.json();
-  if (!response.ok) throw Error(data.error || 'Something went wrong.');
+  const data = await response.json().catch(() => null);
+  if (response.status === 401 && url === '/api/me') return { user: null };
+  if (!response.ok || !data) throw Error(data?.error || 'Server unavailable. Please try again.');
   return data;
 }
 function toast(message) { const t = document.querySelector('#toast'); t.textContent = message; t.style.display = 'block'; clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => t.style.display = 'none', 4000); }
@@ -81,4 +82,8 @@ async function render() {
   try { if (page === 'home') { home(); addFarmContent(); } else if (page === 'login' || page === 'register') auth(page === 'register'); else if (page === 'dashboard') await dashboard(); else if (page === 'jobs') await jobs(); else if (page === 'profile' && user.role === 'worker') await profile(); else if (page === 'create' && user.role === 'employer') await create(); else if (page === 'applications') await applications(); else { home(); addFarmContent(); } } catch(err) { app.innerHTML = '<div class="card empty"><strong>Something went wrong</strong>Please try again.</div>'; toast(err.message); }
 }
 window.addEventListener('hashchange', render);
-api('/api/me').then(x => { user = x.user; render(); }).catch(() => { app.innerHTML = '<div class="card empty"><strong>Unable to connect</strong>Please check the server and refresh.</div>'; });
+async function initialize() {
+  try { const x = await api('/api/me'); user = x.user; await render(); }
+  catch (err) { user = null; await render(); app.insertAdjacentHTML('afterbegin', '<div class="notice" role="status">Session service temporarily unavailable. You can browse the homepage. <button type="button" id="retry-session" class="btn small">Retry connection</button></div>'); document.querySelector('#retry-session')?.addEventListener('click', initialize); }
+}
+initialize();
