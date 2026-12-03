@@ -59,7 +59,7 @@ async function api(req, res, url) {
     if (!u || typeof b.password !== 'string' || b.password.length > 200 || !crypto.timingSafeEqual(Buffer.from(u.hash, 'hex'), crypto.scryptSync(b.password, u.salt, 64))) return fail(res, 401, 'Invalid email or password.');
     const token = crypto.randomBytes(32).toString('hex');
     db.sessions.push({ token, userId: u.id, expires: Date.now() + 7 * 86400000 }); save();
-    return send(res, 200, { user: publicUser(u) }, { 'Set-Cookie': `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800` });
+    return send(res, 200, { user: publicUser(u) }, { 'Set-Cookie': `session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800${process.env.VERCEL ? '; Secure' : ''}` });
   }
   if (p === '/api/auth/logout' && method === 'POST') {
     db.sessions = db.sessions.filter(s => s.token !== cookie(req)); save();
@@ -128,7 +128,7 @@ const server = http.createServer(async (req, res) => {
     const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] };
     const file = files[url.pathname];
     if (!file || req.method !== 'GET') return fail(res, 404, 'Not found.');
-    res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'" });
+    res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'self'; style-src 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src 'self' https://fonts.gstatic.com; script-src 'self'; base-uri 'none'; frame-ancestors 'none'" });
     fs.createReadStream(path.join(__dirname, 'public', file[0])).pipe(res);
   } catch (err) { console.error(err); if (!res.headersSent) fail(res, 400, 'Unable to process request.'); else res.end(); }
 });
