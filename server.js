@@ -130,4 +130,6 @@ const server = http.createServer(async (req, res) => {
   } catch (err) { console.error(err); if (!res.headersSent) fail(res, 400, 'Unable to process request.'); else res.end(); }
 });
 if (require.main === module) server.listen(process.env.PORT || 3000, () => console.log(`WorkConnect AI running at http://localhost:${process.env.PORT || 3000}`));
-module.exports = { server, match };
+module.exports = server;
+module.exports.server = server;
+module.exports.match = match;
