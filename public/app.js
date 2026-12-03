@@ -81,4 +81,28 @@ async function render() {
   try { if (page === 'home') { home(); addFarmContent(); } else if (page === 'login' || page === 'register') auth(page === 'register'); else if (page === 'dashboard') await dashboard(); else if (page === 'jobs') await jobs(); else if (page === 'profile' && user.role === 'worker') await profile(); else if (page === 'create' && user.role === 'employer') await create(); else if (page === 'applications') await applications(); else { home(); addFarmContent(); } } catch(err) { app.innerHTML = '<div class="card empty"><strong>Something went wrong</strong>Please try again.</div>'; toast(err.message); }
 }
 window.addEventListener('hashchange', render);
+// Optional touch navigation; links and buttons remain the primary accessible controls.
+let swipeStart = null;
+app.addEventListener('touchstart', event => {
+  swipeStart = null;
+  if (event.touches.length !== 1 || event.target.closest('input, textarea, select, button, a, [contenteditable="true"]')) return;
+  for (let el = event.target; el && el !== app; el = el.parentElement) {
+    if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return;
+  }
+  swipeStart = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+}, { passive: true });
+app.addEventListener('touchend', event => {
+  if (!swipeStart || event.changedTouches.length !== 1) { swipeStart = null; return; }
+  const dx = event.changedTouches[0].clientX - swipeStart.x;
+  const dy = event.changedTouches[0].clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) < 90 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  const pages = !user ? ['home', 'login', 'register'] : user.role === 'worker' ? ['dashboard', 'jobs', 'applications', 'profile'] : ['dashboard', 'create', 'applications'];
+  const current = location.hash.slice(1) || 'home';
+  const index = pages.indexOf(current);
+  if (index < 0) return;
+  const next = index + (dx < 0 ? 1 : -1);
+  if (next >= 0 && next < pages.length) go(pages[next]);
+}, { passive: true });
+app.addEventListener('touchcancel', () => { swipeStart = null; }, { passive: true });
 api('/api/me').then(x => { user = x.user; render(); }).catch(() => { app.innerHTML = '<div class="card empty"><strong>Unable to connect</strong>Please check the server and refresh.</div>'; });
