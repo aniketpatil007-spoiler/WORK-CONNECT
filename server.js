@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const dataDir = process.env.DATA_DIR || path.join(__dirname, 'data');
+const dataDir = process.env.DATA_DIR || (process.env.VERCEL ? path.join('/tmp', 'workconnect-data') : path.join(__dirname, 'data'));
 const dataFile = path.join(dataDir, 'db.json');
 fs.mkdirSync(dataDir, { recursive: true });
 const empty = () => ({ users: [], profiles: [], jobs: [], applications: [], sessions: [] });
