@@ -13,8 +13,9 @@ const trades = workCategories.flatMap(category => category.jobs);
 const stages = ['Applied','Under review','Shortlisted','Interview','Offer','Accepted','Joined','Completed'];
 async function api(url, options = {}) {
   const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers }, body: options.body ? JSON.stringify(options.body) : undefined });
-  const data = await response.json();
-  if (!response.ok) throw Error(data.error || 'Something went wrong.');
+  const data = await response.json().catch(() => null);
+  if (response.status === 401 && url === '/api/me') return { user: null };
+  if (!response.ok || !data) throw Error(data?.error || 'Server unavailable. Please try again.');
   return data;
 }
 function toast(message) { const t = document.querySelector('#toast'); t.textContent = message; t.style.display = 'block'; clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => t.style.display = 'none', 4000); }
@@ -105,4 +106,8 @@ app.addEventListener('touchend', event => {
   if (next >= 0 && next < pages.length) go(pages[next]);
 }, { passive: true });
 app.addEventListener('touchcancel', () => { swipeStart = null; }, { passive: true });
-api('/api/me').then(x => { user = x.user; render(); }).catch(() => { app.innerHTML = '<div class="card empty"><strong>Unable to connect</strong>Please check the server and refresh.</div>'; });
+async function initialize() {
+  try { const x = await api('/api/me'); user = x.user; await render(); }
+  catch (err) { user = null; await render(); app.insertAdjacentHTML('afterbegin', '<div class="notice" role="status">Session service temporarily unavailable. You can browse the homepage. <button type="button" id="retry-session" class="btn small">Retry connection</button></div>'); document.querySelector('#retry-session')?.addEventListener('click', initialize); }
+}
+initialize();
