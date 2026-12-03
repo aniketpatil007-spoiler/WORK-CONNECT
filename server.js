@@ -72,7 +72,9 @@ async function api(req, res, url) {
     if (method === 'GET') return send(res, 200, { profile: db.profiles.find(x => x.userId === user.id) || {} });
     if (method === 'PUT') {
       const b = await body(req);
-      const profile = { userId: user.id, location: text(b.location, 100), skills: text(b.skills), experience: text(b.experience, 100), salary: text(b.salary, 100), availability: text(b.availability, 50), preference: text(b.preference, 50), bio: text(b.bio, 1000) };
+      const phone = text(b.phone, 20);
+      if (phone && !/^\+?[0-9 ()-]{7,20}$/.test(phone)) return fail(res, 400, 'Enter a valid phone number.');
+      const profile = { userId: user.id, location: text(b.location, 100), skills: text(b.skills), experience: text(b.experience, 100), salary: text(b.salary, 100), availability: text(b.availability, 50), preference: text(b.preference, 50), bio: text(b.bio, 1000), phone, sharePhone: b.sharePhone === true };
       db.profiles = db.profiles.filter(x => x.userId !== user.id); db.profiles.push(profile); save();
       return send(res, 200, { profile });
     }
@@ -104,7 +106,8 @@ async function api(req, res, url) {
   if (p === '/api/applications' && method === 'GET') {
     const applications = db.applications.filter(a => user.role === 'worker' ? a.workerId === user.id : db.jobs.some(j => j.id === a.jobId && j.employerId === user.id)).map(a => {
       const job = db.jobs.find(j => j.id === a.jobId), worker = db.users.find(u => u.id === a.workerId), profile = db.profiles.find(x => x.userId === a.workerId);
-      return { ...a, job: { id: job.id, title: job.title, company: job.company, location: job.location }, ...(user.role === 'employer' ? { worker: { name: worker.name, email: worker.email }, profile, match: profile ? match(profile, job) : null } : {}) };
+      const publicProfile = profile && (({ phone, sharePhone, ...rest }) => ({ ...rest, ...((a.stage === 'Accepted' || a.stage === 'Joined' || a.stage === 'Completed') && sharePhone && phone ? { phone } : {}) }))(profile);
+      return { ...a, job: { id: job.id, title: job.title, company: job.company, location: job.location }, ...(user.role === 'employer' ? { worker: { name: worker.name, email: worker.email }, profile: publicProfile, match: profile ? match(profile, job) : null } : {}) };
     });
     return send(res, 200, { applications });
   }
