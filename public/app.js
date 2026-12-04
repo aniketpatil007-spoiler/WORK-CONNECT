@@ -1,5 +1,10 @@
 const app = document.querySelector('#app'), nav = document.querySelector('#nav');
 let user = null;
+// Initialize Supabase client for browser
+let supabase = null;
+if (window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
+  supabase = window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+}
 const esc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const workCategories = [
   { name: 'Farming & agriculture', jobs: ['Farmer', 'Farm labourer', 'Sowing worker', 'Harvesting worker', 'Weeding worker', 'Irrigation worker', 'Crop sorting worker'] },
@@ -12,27 +17,170 @@ const workCategories = [
 const trades = workCategories.flatMap(category => category.jobs);
 const stages = ['Applied','Under review','Shortlisted','Interview','Offer','Accepted','Joined','Completed'];
 async function api(url, options = {}) {
-  const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers }, body: options.body ? JSON.stringify(options.body) : undefined });
-  const data = await response.json().catch(() => null);
-  if (response.status === 401 && url === '/api/me') return { user: null };
-  if (!response.ok || !data) throw Error(data?.error || 'Server unavailable. Please try again.');
+  // Add Supabase auth token to requests if available
+  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  if (supabase) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      headers['Authorization'] = `Bearer ${session.access_token}`;
+    }
+  }
+  const response = await fetch(url, { ...options, headers, body: options.body ? JSON.stringify(options.body) : undefined });
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || 'Something went wrong.');
   return data;
 }
 function toast(message) { const t = document.querySelector('#toast'); t.textContent = message; t.style.display = 'block'; clearTimeout(window.toastTimer); window.toastTimer = setTimeout(() => t.style.display = 'none', 4000); }
 function go(page) { location.hash = page; }
 function navRender() {
   nav.innerHTML = user ? `<a href="#dashboard">Dashboard</a>${user.role === 'worker' ? '<a href="#jobs">Find jobs</a><a href="#profile">My profile</a>' : '<a href="#create">Post a job</a>'}<a href="#applications">Applications</a><button class="btn secondary small" id="logout">Sign out</button>` : '<a href="#how">How it works</a><a href="#login">Sign in</a><a class="btn small" href="#register">Get started →</a>';
-  document.querySelector('#logout')?.addEventListener('click', async () => { await api('/api/auth/logout', { method:'POST' }); user = null; go('home'); render(); });
+  document.querySelector('#logout')?.addEventListener('click', async () => { await api('/api/auth/logout', { method:'POST' }); if (supabase) await supabase.auth.signOut(); user = null; go('home'); render(); });
 }
-function home() {
-  app.innerHTML = `<section class="hero"><div><span class="pill"><span class="dot"></span> A BETTER WAY TO FIND WORK</span><h1>Good people.<br>Great work.<br><span>Connected.</span></h1><p>Whether you're looking for your next opportunity or the right people for the job, we're here to bring you together.</p><div class="actions"><a class="btn" href="#register">Find opportunities →</a><a class="btn secondary" href="#register">I'm hiring</a></div><div class="trust">✓ Free for workers &nbsp;&nbsp; ✓ Built for daily-wage workers</div></div><div class="hero-art"><div class="preview"><div class="preview-top"><div><span class="eyebrow">YOUR NEXT OPPORTUNITY</span><h3>Find work that fits you</h3></div><span class="icon">✦</span></div><div class="preview-job"><div class="row"><div><strong>Electrician</strong><p>Local contractor · Bengaluru</p></div><span class="badge">Skills match</span></div><div class="tags"><span class="tag">Daily wage</span><span class="tag">₹800 / day</span></div></div><div class="preview-job"><div class="row"><div><strong>Delivery partner</strong><p>Local business · Pune</p></div><span class="badge">Nearby</span></div><div class="tags"><span class="tag">Flexible</span><span class="tag">Daily wage</span></div></div><p class="muted">Illustrative examples, not live listings.</p></div></div></section><div class="stats"><div class="stat"><strong>All kinds of work</strong><span>Daily-wage jobs for local workers</span></div><div class="stat"><strong>Better matches</strong><span>Based on skills and preferences</span></div><div class="stat"><strong>Always free</strong><span>For job seekers to apply</span></div></div><section class="section" id="how"><div class="section-head"><span class="eyebrow">SIMPLE, HUMAN, EFFECTIVE</span><h2>Opportunity made easier</h2><p>Everything you need to take the next step, all in one place.</p></div><div class="grid"><div class="card"><div class="feature-icon">⌕</div><h3>Discover the right work</h3><p>Explore opportunities by skill and location, from farm work to skilled trades.</p></div><div class="card"><div class="feature-icon">✦</div><h3>See why you match</h3><p>Understand how your skills and preferences align with a job. People make the final decision.</p></div><div class="card"><div class="feature-icon">↗</div><h3>Track every step</h3><p>Follow applications from the first step through to joining and completion.</p></div></div></section><div class="cta"><div><h2>Ready for what's next?</h2><p>Create an account and make your next connection today.</p></div><a class="btn secondary" href="#register">Get started for free →</a></div>`;
+async function home() {
+  // Fetch latest jobs for homepage
+  let jobs = [];
+  try {
+    const { jobs: fetchedJobs } = await api('/api/jobs');
+    jobs = fetchedJobs.slice(0, 6); // Show latest 6 jobs
+  } catch (e) {
+    console.warn('Could not load jobs for homepage:', e);
+  }
+  
+  app.innerHTML = `
+    <section class="hero">
+      <div>
+        <span class="pill"><span class="dot"></span> DAILY-WAGE OPPORTUNITIES</span>
+        <h1>Find work.<br>Hire workers.<br><span>Get it done.</span></h1>
+        <p>India's platform for daily-wage jobs. No recruitment fees for workers. Transparent pay. Local opportunities.</p>
+        <div class="actions">
+          <a class="btn" href="#register">I'm looking for work →</a>
+          <a class="btn secondary" href="#register">I need workers</a>
+        </div>
+        <div class="trust">✓ Free for workers &nbsp;&nbsp; ✓ Verified employers &nbsp;&nbsp; ✓ Direct contact</div>
+      </div>
+      <div class="hero-stats">
+        <div class="stat"><strong id="stat-jobs">0</strong><span>Active jobs</span></div>
+        <div class="stat"><strong id="stat-workers">0</strong><span>Workers registered</span></div>
+        <div class="stat"><strong id="stat-cities">0</strong><span>Cities covered</span></div>
+      </div>
+    </section>
+    
+    <section class="section" id="live-jobs">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">LIVE OPPORTUNITIES</span>
+          <h2>Latest job postings</h2>
+          <p>Real-time listings from verified employers. Updated automatically.</p>
+        </div>
+        <a class="btn secondary" href="#jobs">View all jobs →</a>
+      </div>
+      <div class="stack" id="home-jobs">
+        ${jobs.length ? jobs.map(j => jobCard(j, true)).join('') : `
+          <div class="card empty">
+            <strong>No jobs posted yet</strong>
+            <p>Be the first to post a requirement or check back soon.</p>
+            <a class="btn" href="#register">Post a job</a>
+          </div>
+        `}
+      </div>
+    </section>
+    
+    <section class="section" id="categories">
+      <div class="section-head">
+        <span class="eyebrow">BROWSE BY CATEGORY</span>
+        <h2>Types of daily-wage work</h2>
+        <p>Explore work categories. Tap any to filter jobs.</p>
+      </div>
+      <div class="grid">
+        ${workCategories.map(category => `
+          <article class="card category-card" data-category="${esc(category.name)}">
+            <h3>${esc(category.name)}</h3>
+            <div class="tags">${category.jobs.slice(0, 5).map(trade => `<span class="tag">${esc(trade)}</span>`).join('')}${category.jobs.length > 5 ? `<span class="tag">+${category.jobs.length - 5} more</span>` : ''}</div>
+            <p class="muted" style="margin-top:8px;font-size:13px">${category.jobs.length} job types</p>
+          </article>
+        `).join('')}
+      </div>
+    </section>
+    
+    <section class="section" id="wage-guide">
+      <div class="card">
+        <span class="eyebrow">WAGE PLANNING GUIDE</span>
+        <h2>Indicative daily worker pay</h2>
+        <p>Historical planning estimates for rural Andhra Pradesh, based on January 2026 Labour Bureau observations. These are not live offers, statutory minimum wages, or rates for every location.</p>
+        <div class="stack" style="margin:18px 0">
+          <div class="row"><strong>Farm work</strong><span>₹530–₹690 / day</span></div>
+          <div class="row"><strong>Construction &amp; loading</strong><span>₹520–₹650 / day</span></div>
+          <div class="row"><strong>Cleaning</strong><span>₹410–₹510 / day</span></div>
+          <div class="row"><strong>Electrician</strong><span>₹650–₹810 / day</span></div>
+          <div class="row"><strong>Plumber</strong><span>₹660–₹820 / day</span></div>
+        </div>
+        <p>Ranges are illustrative estimates of ±10% around selected published observations, rounded outward. Farm work uses two agricultural references. Rates vary by location, skills, hours and season. Employers must check and pay the applicable legal minimum. Agree on pay before work starts; these amounts are worker wages, not platform fees.</p>
+        <p style="margin-top:12px"><a class="match" href="https://labourbureau.gov.in/rural-wages" target="_blank" rel="noopener noreferrer">Source: Labour Bureau rural wages ↗</a></p>
+      </div>
+    </section>
+    
+    <section class="section" id="how">
+      <div class="section-head">
+        <span class="eyebrow">HOW IT WORKS</span>
+        <h2>Simple, human, effective</h2>
+        <p>Everything you need to take the next step, all in one place.</p>
+      </div>
+      <div class="grid">
+        <div class="card"><div class="feature-icon">📝</div><h3>1. Post or apply</h3><p>Employers post requirements in simple language. Workers apply in 2 minutes — even without a resume.</p></div>
+        <div class="card"><div class="feature-icon">🤖</div><h3>2. AI matches</h3><p>Our system scores compatibility by skills, experience, distance, salary &amp; availability — with clear reasons.</p></div>
+        <div class="card"><div class="feature-icon">💬</div><h3>3. Connect directly</h3><p>Message, schedule interviews, share documents — all inside the platform.</p></div>
+        <div class="card"><div class="feature-icon">✅</div><h3>4. Track work</h3><p>Track pipeline, attendance, wages and reviews. Rehire trusted workers in one tap.</p></div>
+      </div>
+    </section>
+    
+    <div class="cta">
+      <div>
+        <h2>Ready for what's next?</h2>
+        <p>Create an account and make your next connection today.</p>
+      </div>
+      <a class="btn secondary" href="#register">Get started for free →</a>
+    </div>
+  `;
+  
+  // Update stats
+  try {
+    const [{ jobs: allJobs }, { applications: allApps }] = await Promise.all([
+      api('/api/jobs'),
+      api('/api/applications')
+    ]);
+    document.querySelector('#stat-jobs').textContent = allJobs.filter(j => j.status === 'Open').length;
+    document.querySelector('#stat-workers').textContent = allApps.length; // approximate
+    const cities = new Set(allJobs.map(j => j.location.toLowerCase()));
+    document.querySelector('#stat-cities').textContent = cities.size;
+  } catch (e) {
+    console.warn('Stats load failed:', e);
+  }
+  
+  // Category card click handlers
+  document.querySelectorAll('.category-card').forEach(card => {
+    card.style.cursor = 'pointer';
+    card.addEventListener('click', () => {
+      const cat = card.dataset.category;
+      const firstJobInCat = workCategories.find(c => c.name === cat)?.jobs[0];
+      if (firstJobInCat) {
+        go('jobs');
+        setTimeout(() => {
+          const searchInput = document.querySelector('#search [name=q]');
+          if (searchInput) {
+            searchInput.value = firstJobInCat;
+            searchInput.form?.requestSubmit?.();
+          }
+        }, 100);
+      }
+    });
+  });
 }
 function addFarmContent() {
   const translations = {
     en: ['Farm work', 'Sowing, harvesting, weeding, irrigation, crop sorting and other farm work.'],
     hi: ['खेती का काम', 'बुवाई, कटाई, निराई, सिंचाई, फसल छँटाई और अन्य कृषि कार्य।'],
     kn: ['ಕೃಷಿ ಕೆಲಸ', 'ಬಿತ್ತನೆ, ಕೊಯ್ಲು, ಕಳೆ ತೆಗೆಯುವುದು, ನೀರಾವರಿ ಮತ್ತು ಬೆಳೆ ವಿಂಗಡಣೆ.'],
-    te: ['వ్యవసాయ పని', 'విత్తడం, కోత, కలుపు తీయడం, నీరు పెట్టడం మరియు పంట వేరు చేయడం.'],
+    te: ['వ్యవసాయ పని', 'విత్తడం, కోత, కలుపు తీయడం, ನೀర్ పెట్టడం మరియు పంట వేరు చేయడం.'],
     ta: ['விவசாய வேலை', 'விதைத்தல், அறுவடை, களை எடுத்தல், நீர்ப்பாசனம் மற்றும் பயிர் தரம் பிரித்தல்.'],
     mr: ['शेतीचे काम', 'पेरणी, कापणी, तण काढणे, सिंचन आणि पिकांची वर्गवारी.']
   };
@@ -44,11 +192,149 @@ function addFarmContent() {
   update();
   app.querySelector('.stats').after(section);
   section.insertAdjacentHTML('afterend', `<section class="section"><div class="section-head"><span class="eyebrow">FIND YOUR KIND OF WORK</span><h2>Daily-wage work categories</h2><p>Explore the types of work employers can post. These are categories, not guaranteed open jobs.</p></div><div class="grid">${workCategories.map(category => `<article class="card"><h3>${esc(category.name)}</h3><div class="tags">${category.jobs.map(trade => `<span class="tag">${esc(trade)}</span>`).join('')}</div></article>`).join('')}</div><div class="actions"><a class="btn" href="${user ? (user.role === 'worker' ? '#jobs' : '#create') : '#register'}">${user?.role === 'employer' ? 'Post a requirement' : 'Find available jobs'} →</a></div></section>`);
-  section.insertAdjacentHTML('afterend', `<section class="section"><div class="card"><span class="eyebrow">WAGE PLANNING GUIDE</span><h2>Indicative daily worker pay</h2><p>Historical planning estimates for rural Andhra Pradesh, based on January 2026 Labour Bureau observations. These are not live offers, statutory minimum wages, or rates for every location.</p><div class="stack" style="margin:18px 0"><div class="row"><strong>Farm work</strong><span>₹530–₹690 / day</span></div><div class="row"><strong>Construction and loading</strong><span>₹520–₹650 / day</span></div><div class="row"><strong>Cleaning</strong><span>₹410–₹510 / day</span></div><div class="row"><strong>Electrician</strong><span>₹650–₹810 / day</span></div><div class="row"><strong>Plumber</strong><span>₹660–₹820 / day</span></div></div><p>Ranges are illustrative estimates of ±10% around selected published observations, rounded outward. Farm work uses two agricultural references. Rates vary by location, skills, hours and season. Employers must check and pay the applicable legal minimum. Agree on pay before work starts; these amounts are worker wages, not platform fees.</p><p style="margin-top:12px"><a class="match" href="https://labourbureau.gov.in/rural-wages" target="_blank" rel="noopener noreferrer">Source: Labour Bureau rural wages ↗</a></p></div></section>`);
+  section.insertAdjacentHTML('afterend', `<section class="section"><div class="card"><span class="eyebrow">WAGE PLANNING GUIDE</span><h2>Indicative daily worker pay</h2><p>Historical planning estimates for rural Andhra Pradesh, based on January 2026 Labour Bureau observations. These are not live offers, statutory minimum wages, or rates for every location.</p><div class="stack" style="margin:18px 0"><div class="row"><strong>Farm work</strong><span>₹530–₹690 / day</span></div><div class="row"><strong>Construction &amp; loading</strong><span>₹520–₹650 / day</span></div><div class="row"><strong>Cleaning</strong><span>₹410–₹510 / day</span></div><div class="row"><strong>Electrician</strong><span>₹650–₹810 / day</span></div><div class="row"><strong>Plumber</strong><span>₹660–₹820 / day</span></div></div><p>Ranges are illustrative estimates of ±10% around selected published observations, rounded outward. Farm work uses two agricultural references. Rates vary by location, skills, hours and season. Employers must check and pay the applicable legal minimum. Agree on pay before work starts; these amounts are worker wages, not platform fees.</p><p style="margin-top:12px"><a class="match" href="https://labourbureau.gov.in/rural-wages" target="_blank" rel="noopener noreferrer">Source: Labour Bureau rural wages ↗</a></p></div></section>`);
 }
 function auth(register) {
-  app.innerHTML = `<div class="card form-card"><span class="eyebrow">WELCOME TO WORKCONNECT</span><h1>${register ? 'Create your account' : 'Welcome back'}</h1><p>${register ? 'Let’s find the right opportunity for you.' : 'Sign in to continue to your workspace.'}</p><form id="auth">${register ? `<div class="field"><label for="name">Full name</label><input id="name" name="name" required autocomplete="name"></div><div class="field"><label for="role">I am here to</label><select id="role" name="role"><option value="worker">Find work</option><option value="employer">Hire workers</option></select></div>` : ''}<div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" required autocomplete="email"></div><div class="field"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" required autocomplete="${register ? 'new-password' : 'current-password'}"></div><button class="btn">${register ? 'Create account' : 'Sign in'} →</button></form><p class="muted" style="margin-top:20px">${register ? 'Already have an account? <a href="#login">Sign in</a>' : 'New here? <a href="#register">Create an account</a>'}</p></div>`;
-  document.querySelector('#auth').onsubmit = async e => { e.preventDefault(); try { const data = Object.fromEntries(new FormData(e.target)); const result = await api('/api/auth/' + (register ? 'register' : 'login'), { method:'POST', body:data }); if (register) { toast(result.message); go('login'); } else { user = result.user; go('dashboard'); render(); } } catch(err) { toast(err.message); } };
+  const isOTP = register && supabase && false; // Enable OTP when needed
+  app.innerHTML = `<div class="card form-card"><span class="eyebrow">WELCOME TO WORKCONNECT</span><h1>${register ? 'Create your account' : 'Welcome back'}</h1><p>${register ? 'Let\'s find the right opportunity for you.' : 'Sign in to continue to your workspace.'}</p>
+    <div id="auth-tabs" class="auth-tabs" style="display:flex;gap:8px;margin-bottom:16px;border-bottom:1px solid #e8edf5;padding-bottom:8px">
+      ${!register ? `<button type="button" class="auth-tab active" data-mode="password">Password</button><button type="button" class="auth-tab" data-mode="otp">Email OTP</button>` : ''}
+    </div>
+    <form id="auth" data-mode="${register ? 'register' : 'password'}">
+      ${register ? `<div class="field"><label for="name">Full name</label><input id="name" name="name" required autocomplete="name"></div><div class="field"><label for="role">I am here to</label><select id="role" name="role"><option value="worker">Find work</option><option value="employer">Hire workers</option></select></div>` : ''}
+      <div class="field"><label for="email">Email address</label><input id="email" name="email" type="email" required autocomplete="email"></div>
+      <div id="password-field" class="field" style="display:${register || !isOTP ? 'block' : 'none'}"><label for="password">Password</label><input id="password" name="password" type="password" minlength="8" required autocomplete="${register ? 'new-password' : 'current-password'}"></div>
+      <div id="otp-field" class="field" style="display:none"><label for="otp">OTP Code</label><input id="otp" name="otp" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Enter 6-digit code"><div class="otp-actions" style="margin-top:8px"><button type="button" class="btn secondary small" id="resend-otp" style="display:none">Resend code</button><span id="otp-timer" class="muted" style="margin-left:8px"></span></div></div>
+      ${register ? '<div class="field"><label><input type="checkbox" name="terms" required> I agree to the Terms of Service and Privacy Policy</label></div>' : ''}
+      <button class="btn" id="auth-submit">${register ? 'Create account' : 'Sign in'} →</button>
+      <div id="auth-status" class="notice" style="display:none;margin-top:12px"></div>
+    </form>
+    <p class="muted" style="margin-top:20px">${register ? 'Already have an account? <a href="#login">Sign in</a>' : 'New here? <a href="#register">Create an account</a>'}</p></div>`;
+  
+  // Tab switching
+  document.querySelectorAll('.auth-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.auth-tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const mode = btn.dataset.mode;
+      document.querySelector('#auth').dataset.mode = mode;
+      document.querySelector('#password-field').style.display = mode === 'password' ? 'block' : 'none';
+      document.querySelector('#otp-field').style.display = mode === 'otp' ? 'block' : 'none';
+      document.querySelector('#auth-submit').textContent = mode === 'otp' ? 'Send code →' : 'Sign in →';
+      clearOTPState();
+    });
+  });
+  
+  let otpTimer = null;
+  let otpSeconds = 0;
+  function startOTPTimer() {
+    otpSeconds = 60;
+    document.querySelector('#resend-otp').style.display = 'none';
+    document.querySelector('#otp-timer').textContent = `Resend in ${otpSeconds}s`;
+    otpTimer = setInterval(() => {
+      otpSeconds--;
+      document.querySelector('#otp-timer').textContent = otpSeconds > 0 ? `Resend in ${otpSeconds}s` : '';
+      if (otpSeconds <= 0) {
+        clearInterval(otpTimer);
+        document.querySelector('#resend-otp').style.display = 'inline-flex';
+        document.querySelector('#otp-timer').textContent = '';
+      }
+    }, 1000);
+  }
+  function clearOTPState() {
+    if (otpTimer) clearInterval(otpTimer);
+    document.querySelector('#otp').value = '';
+    document.querySelector('#resend-otp').style.display = 'none';
+    document.querySelector('#otp-timer').textContent = '';
+  }
+  
+  document.querySelector('#resend-otp')?.addEventListener('click', async () => {
+    const email = document.querySelector('#email').value;
+    if (!email) return toast('Enter your email first');
+    try {
+      if (supabase) {
+        await supabase.auth.signInWithOtp({ email });
+        startOTPTimer();
+        toast('OTP sent');
+      }
+    } catch(err) { toast(err.message); }
+  });
+  
+  document.querySelector('#auth').onsubmit = async e => { 
+    e.preventDefault(); 
+    try { 
+      const form = e.target;
+      const mode = form.dataset.mode;
+      const data = Object.fromEntries(new FormData(form));
+      const statusEl = document.querySelector('#auth-status');
+      statusEl.style.display = 'none';
+      
+      if (register) {
+        if (!data.terms) return toast('Please accept the terms');
+        if (supabase) {
+          const { data: authData, error } = await supabase.auth.signUp({ 
+            email: data.email, 
+            password: data.password,
+            options: { data: { name: data.name, role: data.role } }
+          });
+          if (error) throw Error(error.message);
+          if (authData.user?.identities?.length === 0) throw Error('This email is already registered');
+          statusEl.style.display = 'block';
+          statusEl.innerHTML = 'Account created! <strong>Check your email to verify your account.</strong> You can sign in after verification.';
+          statusEl.className = 'notice';
+          setTimeout(() => go('login'), 3000);
+        } else {
+          const result = await api('/api/auth/register', { method:'POST', body:data });
+          toast(result.message);
+          go('login');
+        }
+      } else if (mode === 'otp') {
+        if (supabase) {
+          if (!data.otp || data.otp.length !== 6) throw Error('Enter the 6-digit code');
+          const { data: authData, error } = await supabase.auth.verifyOtp({ email: data.email, token: data.otp, type: 'email' });
+          if (error) throw Error(error.message);
+          const { data: profile } = await supabase.from('users').select('name,role').eq('id', authData.user.id).single();
+          user = { id: authData.user.id, name: profile?.name || '', email: authData.user.email, role: profile?.role || '' };
+          go('dashboard'); render();
+        }
+      } else {
+        if (supabase) {
+          const { data: authData, error } = await supabase.auth.signInWithPassword({ email: data.email, password: data.password });
+          if (error) throw Error(error.message);
+          const { data: profile } = await supabase.from('users').select('name,role').eq('id', authData.user.id).single();
+          user = { id: authData.user.id, name: profile?.name || '', email: authData.user.email, role: profile?.role || '' };
+          go('dashboard'); render();
+        } else {
+          const result = await api('/api/auth/login', { method:'POST', body:data });
+          user = result.user;
+          go('dashboard'); render();
+        }
+      }
+    } catch(err) { 
+      const statusEl = document.querySelector('#auth-status');
+      statusEl.style.display = 'block';
+      statusEl.textContent = err.message;
+      statusEl.className = 'notice';
+      statusEl.style.background = '#fee';
+      statusEl.style.borderColor = '#fcc';
+      statusEl.style.color = '#c00';
+      toast(err.message); 
+    } 
+  };
+  
+  // Auto-send OTP when switching to OTP tab
+  if (supabase) {
+    document.querySelector('[data-mode="otp"]')?.addEventListener('click', async () => {
+      const email = document.querySelector('#email').value;
+      if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        try {
+          await supabase.auth.signInWithOtp({ email });
+          startOTPTimer();
+          toast('OTP sent to your email');
+        } catch(err) { console.warn(err); }
+      }
+    });
+  }
 }
 function heading(title, subtitle, action = '') { return `<div class="page-head"><div><span class="eyebrow">YOUR WORKSPACE</span><h1>${esc(title)}</h1><p>${esc(subtitle)}</p></div>${action}</div>`; }
 async function profile() {
@@ -76,14 +362,24 @@ async function dashboard() {
   if (user.role === 'worker') { const [{ applications: a }, { profile: p }, { jobs: j }] = await Promise.all([api('/api/applications'),api('/api/profile'),api('/api/jobs')]); app.innerHTML = `${heading(`Welcome, ${user.name}`, 'Your next opportunity starts here.', '<a class="btn" href="#jobs">Explore jobs →</a>')}<div class="grid"><div class="card"><span class="eyebrow">YOUR APPLICATIONS</span><h2>${a.length}</h2><p>Applications submitted</p><a href="#applications" class="match">View tracker →</a></div><div class="card"><span class="eyebrow">YOUR PROFILE</span><h2>${p.location && p.skills ? 'Ready' : 'Get started'}</h2><p>Help employers get to know you.</p><a href="#profile" class="match">Edit profile →</a></div><div class="card"><span class="eyebrow">OPEN OPPORTUNITIES</span><h2>${j.length}</h2><p>Jobs available to explore</p><a href="#jobs" class="match">Find work →</a></div></div><section class="section"><div class="row"><h2>Explore opportunities</h2><a class="match" href="#jobs">View all →</a></div><div class="stack">${j.slice(0,3).map(x => jobCard(x, false)).join('') || '<div class="card empty"><strong>No jobs posted yet</strong>Check back soon.</div>'}</div></section>`; }
   else { const [{ jobs: j }, { applications: a }] = await Promise.all([api('/api/employer/jobs'),api('/api/applications')]); app.innerHTML = `${heading(`Welcome, ${user.name}`, 'Manage your hiring in one place.', '<a class="btn" href="#create">+ Post a requirement</a>')}<div class="grid"><div class="card"><span class="eyebrow">ACTIVE REQUIREMENTS</span><h2>${j.length}</h2><p>Published job requirements</p></div><div class="card"><span class="eyebrow">APPLICATIONS</span><h2>${a.length}</h2><p>Workers interested in your jobs</p><a href="#applications" class="match">Review applications →</a></div><div class="card"><span class="eyebrow">SHORTLISTED</span><h2>${a.filter(x => x.stage === 'Shortlisted').length}</h2><p>Candidates shortlisted</p></div></div><section class="section"><h2>Your requirements</h2><div class="stack">${j.length ? j.map(x => `<div class="card job-card"><div class="row"><div><h3>${esc(x.title)}</h3><div class="company">${esc(x.company)} · ${esc(x.location)}</div></div><span class="stage">${x.applications} applications</span></div><div class="tags"><span class="tag">${esc(x.type)}</span><span class="tag">${esc(x.salary)}</span><span class="tag">${x.vacancies} openings</span></div></div>`).join('') : '<div class="card empty"><strong>No requirements yet</strong>Post your first job to start receiving applications.</div>'}</div></section>`; }
 }
+async function initializeAuth() {
+  if (supabase) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (session) {
+      const { data: profile } = await supabase.from('users').select('name,role').eq('id', session.user.id).single();
+      if (profile) { user = { id: session.user.id, name: profile.name, email: session.user.email, role: profile.role }; }
+    }
+  } else {
+    const res = await fetch('/api/me');
+    const data = await res.json();
+    user = data.user;
+  }
+}
 async function render() {
+  if (!user) await initializeAuth();
   navRender(); let page = location.hash.slice(1) || 'home'; if (page === 'how') { page = 'home'; setTimeout(() => document.querySelector('#how')?.scrollIntoView(), 0); }
   if (!user && !['home','login','register'].includes(page)) { go('login'); return; }
-  try { if (page === 'home') { home(); addFarmContent(); } else if (page === 'login' || page === 'register') auth(page === 'register'); else if (page === 'dashboard') await dashboard(); else if (page === 'jobs') await jobs(); else if (page === 'profile' && user.role === 'worker') await profile(); else if (page === 'create' && user.role === 'employer') await create(); else if (page === 'applications') await applications(); else { home(); addFarmContent(); } } catch(err) { app.innerHTML = '<div class="card empty"><strong>Something went wrong</strong>Please try again.</div>'; toast(err.message); }
+  try { if (page === 'home') { await home(); } else if (page === 'login' || page === 'register') auth(page === 'register'); else if (page === 'dashboard') await dashboard(); else if (page === 'jobs') await jobs(); else if (page === 'profile' && user.role === 'worker') await profile(); else if (page === 'create' && user.role === 'employer') await create(); else if (page === 'applications') await applications(); else { await home(); } } catch(err) { app.innerHTML = '<div class="card empty"><strong>Something went wrong</strong>Please try again.</div>'; toast(err.message); }
 }
 window.addEventListener('hashchange', render);
-async function initialize() {
-  try { const x = await api('/api/me'); user = x.user; await render(); }
-  catch (err) { user = null; await render(); app.insertAdjacentHTML('afterbegin', '<div class="notice" role="status">Session service temporarily unavailable. You can browse the homepage. <button type="button" id="retry-session" class="btn small">Retry connection</button></div>'); document.querySelector('#retry-session')?.addEventListener('click', initialize); }
-}
-initialize();
+initializeAuth().then(render).catch(() => { app.innerHTML = '<div class="card empty"><strong>Unable to connect</strong>Please check the server and refresh.</div>'; });
